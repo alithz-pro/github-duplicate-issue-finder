@@ -1,44 +1,50 @@
 # GitHub Duplicate Issue Finder
 
-Help maintainers find older reports that may describe the same problem as a new GitHub issue. The first release will compare BM25 keyword search, sentence embeddings, and a hybrid ranker against a held-out set of confirmed duplicates.
+Find older GitHub issues that may describe the same bug as a new report. The Python CLI searches a local snapshot with BM25 or a CPU sentence encoder. A separate benchmark compares both rankers with reciprocal rank fusion.
 
-## Current status
+[Fixture demo](docs/fixture-demo.md) · [Quick start](#quick-start) · [Data provenance](docs/data.md) · [Benchmark results](docs/hybrid-benchmark.md#held-out-results) · [Known limitations](#known-limitations)
 
-The CLI can prepare an offline issue snapshot and rank earlier issues with BM25 or a CPU sentence encoder.
+## Quick start
 
-## Getting started
-
-Install Python 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/), then run these commands from the repository root.
+Install Python 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/). From the repository root, import the synthetic fixture and search for an earlier report.
 
 ```shell
 uv sync --locked
-uv run --locked duplicate-issues --help
-```
-
-Run the importer on the synthetic fixture before trying the real corpus.
-
-```shell
 uv run --locked duplicate-issues import-snapshot --fixture tests/fixtures/issues.json --output data/demo-snapshot
 uv run --locked duplicate-issues search --snapshot data/demo-snapshot --title "Markdown preview goes blank when switching tabs" --before 2024-01-08T11:00:00Z
 ```
 
-The example ranks issue `#12` first. The search returns up to five earlier reports with titles, links, and excerpts. `--before` replays a historical query, and `--exclude-issue` can remove a specific report from consideration. Omit `--before` to search as of the current time.
+The import creates four synthetic issues and one judgment. BM25 ranks issue `#12`, the known original, first. The search returns up to five earlier reports with titles, links, and excerpts. `--before` sets the cutoff and defaults to the current time. Use `--exclude-issue` to omit a specific issue during replay. Import requires a new output directory. For another import, choose a new path and pass it to `--snapshot`.
 
-BM25 gives more weight to terms that appear in fewer eligible reports and accounts for differences in report length. Search reads `issues.json` only, and later reports never contribute to the scores of older reports. See [the snapshot guide](docs/snapshot.md) for the GitBugs import and the output fields.
+### Try CPU semantic search
 
-## Semantic search
-
-After importing the fixture, run the CPU ranker with its optional dependencies.
+Use the same snapshot with a paraphrased query.
 
 ```shell
 uv run --locked --with-requirements requirements-semantic.txt duplicate-issues search --ranker semantic --snapshot data/demo-snapshot --title "Markup panel clears when returning to an editor tab" --before 2024-01-08T11:00:00Z
 ```
 
-The first run downloads a [pinned quantized BGE-small ONNX export](https://huggingface.co/Qdrant/bge-small-en-v1.5-onnx-Q/tree/aa8f8b060edb00e03bfdd08813a2949946c8ba55), about 66 MB. The encoder reads the title and body locally and returns a normalized 384-dimensional vector. The ranker computes cosine similarity as the dot product between these vectors, using issue number to break ties. It excludes issues at or after `--before` and honors `--exclude-issue`.
+The first run downloads a [pinned BGE-small ONNX model](https://huggingface.co/Qdrant/bge-small-en-v1.5-onnx-Q/tree/aa8f8b060edb00e03bfdd08813a2949946c8ba55), about 66 MB. The encoder reads the title and body locally. It ranks the known original first at approximately `0.809` cosine similarity. The default cache is `artifacts/semantic`. Use `--cache-dir` to choose another location and add `--offline` after `search` to require cached model files.
 
-The default cache is `artifacts/semantic`. Use `--cache-dir` to choose another location. The index stores one vector per snapshot row and keys the cache by the model revision, vector format version, and SHA-256 of `issues.json`. With the model already cached, add `--offline` to use only local model files. Add `--offline` before `duplicate-issues` as well if uv should use only locally cached Python packages.
+## Benchmark results
 
-On the synthetic fixture, the paraphrased query ranks issue `#12` first at approximately `0.809`, ahead of the unrelated font issue at `0.689`. Try a query that shares more words with a different symptom and see whether the order changes. A cosine score measures closeness in the model's vector space and has no direct interpretation as a probability of duplication.
+The benchmark uses 32,828 VS Code issues from the GitBugs snapshot and six held-out queries with maintainer-confirmed duplicates. All three rankers achieved Recall@5 of **2/6**. Semantic search had the highest mean reciprocal rank and the lowest median warm latency on the benchmark machine.
+
+| Ranker | Recall@5 | MRR | Median warm latency |
+| --- | ---: | ---: | ---: |
+| BM25 | 2/6 | 0.333440 | 1,505.3 ms |
+| Semantic | 2/6 | 0.353903 | 128.6 ms |
+| Hybrid (RRF) | 2/6 | 0.349937 | 1,628.9 ms |
+
+The warm measurements exclude the one-time vector build. The [comparison report](docs/hybrid-benchmark.md) records the hardware and cache conditions, per-query ranks, failure cases, and the reproduction command. See the [corpus audit](docs/data.md) for sources and checksums, and the [snapshot guide](docs/snapshot.md) to prepare the real corpus.
+
+## Known limitations
+
+- The six held-out queries come from one repository. The pilot leaves unlinked results unjudged and the archived bodies may contain later edits.
+- Cosine similarity measures closeness in the encoder's vector space. Its value has no direct interpretation as the probability of a duplicate.
+- Building the semantic cache for the benchmark corpus took about 22 minutes on the measured machine using parallel CPU sessions. A cold run includes this work.
+
+## Development
 
 Run the same checks as CI before opening a PR.
 
@@ -48,4 +54,4 @@ uv run --locked ruff format --check .
 uv run --locked --with-requirements requirements-semantic.txt pytest
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch and review workflow and [the evaluation design](docs/evaluation.md) for the planned comparison.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch and review workflow and the [evaluation protocol](docs/evaluation.md) for the split and metrics.
