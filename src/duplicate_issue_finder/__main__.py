@@ -25,7 +25,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     importer.add_argument(
         "--output", type=Path, required=True, help="New output directory."
     )
-    search = commands.add_parser("search", help="Rank earlier issues with BM25.")
+    search = commands.add_parser("search", help="Rank earlier issues from a snapshot.")
     search.add_argument(
         "--snapshot", type=Path, required=True, help="Snapshot directory."
     )
@@ -34,6 +34,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     search.add_argument("--before", help="Query time with time zone. Defaults to now.")
     search.add_argument(
         "--exclude-issue", type=int, help="Issue number to omit during replay."
+    )
+    search.add_argument("--ranker", choices=("bm25", "semantic"), default="bm25")
+    search.add_argument(
+        "--cache-dir", type=Path, help="Semantic model and vector cache."
+    )
+    search.add_argument(
+        "--offline", action="store_true", help="Use cached model files."
     )
 
     args = parser.parse_args(argv)
@@ -64,25 +71,42 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _search(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.ranker == "bm25" and (args.cache_dir is not None or args.offline):
+        parser.error("--cache-dir and --offline require --ranker semantic")
     try:
         before = (
             parse_timestamp(args.before)
             if args.before is not None
             else datetime.now(UTC)
         )
-        results = rank_issues(
-            load_issues(args.snapshot / "issues.json"),
-            f"{args.title}\n{args.body}",
-            before=before,
-            exclude_issue=args.exclude_issue,
+        snapshot = args.snapshot / "issues.json"
+        query = f"{args.title}\n{args.body}"
+        filters = {"before": before, "exclude_issue": args.exclude_issue}
+        if args.ranker == "semantic":
+            from duplicate_issue_finder.semantic import DEFAULT_CACHE, SemanticIndex
+
+            index = SemanticIndex(
+                snapshot, args.cache_dir or DEFAULT_CACHE, offline=args.offline
+            )
+            results = index.rank(query, **filters)
+            score_label = "cosine"
+        else:
+            results = rank_issues(load_issues(snapshot), query, **filters)
+            score_label = "BM25"
+    except ModuleNotFoundError:
+        if args.ranker != "semantic":
+            raise
+        parser.exit(
+            1,
+            "Semantic search needs uv run --locked --with-requirements requirements-semantic.txt.\n",
         )
-    except (OSError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Unable to search snapshot: {error}\n")
 
     if not results:
         print("No matching earlier issues.")
     for rank, (issue, score) in enumerate(results, start=1):
-        print(f"{rank}. #{issue.number} {issue.title} (BM25 {score:.3f})")
+        print(f"{rank}. #{issue.number} {issue.title} ({score_label} {score:.3f})")
         print(f"   {issue.url}")
         excerpt = " ".join(issue.body.split())
         if len(excerpt) > 160:
