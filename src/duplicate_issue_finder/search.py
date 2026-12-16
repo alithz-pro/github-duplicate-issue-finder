@@ -32,7 +32,11 @@ def parse_timestamp(value: str) -> datetime:
 
 
 def load_issues(path: Path) -> list[Issue]:
-    snapshot = json.loads(path.read_text(encoding="utf-8"))
+    return parse_issues(path.read_text(encoding="utf-8"))
+
+
+def parse_issues(text: str) -> list[Issue]:
+    snapshot = json.loads(text)
     if (
         not isinstance(snapshot, dict)
         or snapshot.get("schema_version") != SCHEMA_VERSION
