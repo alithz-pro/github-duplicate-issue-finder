@@ -4,7 +4,7 @@ Help maintainers find older reports that may describe the same problem as a new 
 
 ## Current status
 
-The foundation provides an installable CLI, automated checks, and a contributor workflow. The first search implementation starts with BM25 and an offline issue snapshot.
+The CLI can prepare an offline issue snapshot. The first search implementation will use that snapshot to rank issues with BM25.
 
 ## Getting started
 
@@ -14,6 +14,14 @@ Install Python 3.13 and [uv](https://docs.astral.sh/uv/getting-started/installat
 uv sync --locked
 uv run --locked duplicate-issues --help
 ```
+
+Run the importer on the synthetic fixture before trying the real corpus.
+
+```shell
+uv run --locked duplicate-issues import-snapshot --fixture tests/fixtures/issues.json --output data/demo-snapshot
+```
+
+The output contains separate issue, judgment, and manifest files. See [the snapshot guide](docs/snapshot.md) for the GitBugs import and the fields each output contains.
 
 Run the same checks as CI before opening a PR.
 
