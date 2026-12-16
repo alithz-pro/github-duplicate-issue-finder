@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from duplicate_issue_finder.benchmark import Case, evaluate, load_cases, score_ranking
+from duplicate_issue_finder.benchmark import (
+    Case,
+    evaluate,
+    load_cases,
+    reciprocal_rank_fusion,
+    score_ranking,
+)
 from duplicate_issue_finder.search import Issue
 
 
@@ -17,6 +23,13 @@ def test_hand_scored_ranking_metrics() -> None:
     assert scores == {"hit_at_1": 0, "recall_at_5": 0, "reciprocal_rank": 1 / 6}
     scores = score_ranking([1, 2, 3, 4, 5], frozenset({6}))
     assert scores == {"hit_at_1": 0, "recall_at_5": 0, "reciprocal_rank": 0}
+
+
+def test_fusion_combines_rank_contributions_and_breaks_ties_by_issue_number() -> None:
+    # Issue 1 gains 1/61 + 1/63 and narrowly beats issue 2 at 2/62.
+    assert reciprocal_rank_fusion([3, 2, 1], [1, 2, 4]) == [1, 2, 3, 4]
+    assert reciprocal_rank_fusion([3], [2]) == [2, 3]
+    assert reciprocal_rank_fusion([], [4, 2]) == [4, 2]
 
 
 def test_protocol_prevents_duplicate_groups_crossing_splits() -> None:
@@ -63,6 +76,11 @@ def test_replay_excludes_the_query_same_time_and_future_reports() -> None:
     assert report["recall_at_5"] == 1
     assert report["mrr"] == 0.5
     assert report["per_query"][0]["eligible_candidates"] == 2
+    timed = evaluate(
+        issues, [Case(3, frozenset({1}))], rank=verify_candidates, measure_latency=True
+    )
+    assert timed["per_query"][0]["first_known_rank"] == 2
+    assert timed["median_latency_ms"] == timed["per_query"][0]["latency_ms"] >= 0
     for ineligible in (3, 4, 5, 6):
         with pytest.raises(ValueError, match="ineligible targets"):
             evaluate(issues, [Case(3, frozenset({ineligible}))], rank=verify_candidates)
