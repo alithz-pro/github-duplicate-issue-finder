@@ -1,6 +1,6 @@
 ## What changed and why
 
-<!-- Link the issue with Closes #123. Describe the outcome and the reason for the change. -->
+<!-- Reference the issue with Tracks #123. Topic PRs should target develop. Describe the outcome and the reason for the change. -->
 
 ## Verification
 
