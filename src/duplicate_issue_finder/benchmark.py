@@ -197,7 +197,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--cache-dir", type=Path, help="Semantic model and vector cache."
     )
-    parser.add_argument("--offline", action="store_true", help="Use cached model files.")
+    parser.add_argument(
+        "--offline", action="store_true", help="Use cached model files."
+    )
     args = parser.parse_args(argv)
     if not args.compare and (args.cache_dir is not None or args.offline):
         parser.error("--cache-dir and --offline require --compare")
