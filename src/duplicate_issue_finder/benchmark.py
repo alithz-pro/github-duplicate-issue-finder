@@ -2,15 +2,18 @@
 
 import argparse
 import json
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import file_digest
 from pathlib import Path
-from statistics import mean
+from statistics import mean, median
+from time import perf_counter
 
 from duplicate_issue_finder.search import Issue, load_issues, rank_issues
 
 _SPLITS = ("dev", "test")
+RRF_K = 60
 
 
 @dataclass(frozen=True)
@@ -67,10 +70,20 @@ def _rank_bm25(candidates: list[Issue], query: Issue) -> list[int]:
     ]
 
 
+def reciprocal_rank_fusion(*rankings: Sequence[int]) -> list[int]:
+    scores: dict[int, float] = defaultdict(float)
+    for ranking in rankings:
+        for position, issue in enumerate(ranking, start=1):
+            scores[issue] += 1 / (RRF_K + position)
+    return sorted(scores, key=lambda issue: (-scores[issue], issue))
+
+
 def evaluate(
     issues: list[Issue],
     cases: list[Case],
     rank: Callable[[list[Issue], Issue], list[int]] = _rank_bm25,
+    *,
+    measure_latency: bool = False,
 ) -> dict:
     if not cases:
         raise ValueError("evaluation requires at least one query")
@@ -90,26 +103,88 @@ def evaluate(
         eligible = {issue.number for issue in candidates}
         if not case.targets <= eligible:
             raise ValueError(f"benchmark query #{case.query} has ineligible targets")
+        started = perf_counter()
         ranking = rank(candidates, query)
+        elapsed_ms = (perf_counter() - started) * 1000
         if len(set(ranking)) != len(ranking) or not set(ranking) <= eligible:
             raise ValueError(
                 f"ranker returned invalid candidates for query #{case.query}"
             )
-        results.append(
-            {
-                "query": query.number,
-                "known_targets": sorted(case.targets),
-                "eligible_candidates": len(candidates),
-                "top_five": ranking[:5],
-                **score_ranking(ranking, case.targets),
-            }
-        )
-    return {
+        row = {
+            "query": query.number,
+            "known_targets": sorted(case.targets),
+            "eligible_candidates": len(candidates),
+            "top_five": ranking[:5],
+            **score_ranking(ranking, case.targets),
+        }
+        if measure_latency:
+            row["first_known_rank"] = next(
+                (
+                    position
+                    for position, issue in enumerate(ranking, 1)
+                    if issue in case.targets
+                ),
+                None,
+            )
+            row["latency_ms"] = elapsed_ms
+        results.append(row)
+    report = {
         "queries": len(results),
         "hit_at_1": mean(row["hit_at_1"] for row in results),
         "recall_at_5": mean(row["recall_at_5"] for row in results),
         "mrr": mean(row["reciprocal_rank"] for row in results),
         "per_query": results,
+    }
+    if measure_latency:
+        report["median_latency_ms"] = median(row["latency_ms"] for row in results)
+    return report
+
+
+def _compare(
+    snapshot: Path, cache_dir: Path | None, offline: bool, cases: list[Case]
+) -> dict:
+    from duplicate_issue_finder.semantic import (
+        DEFAULT_CACHE,
+        MODEL_REVISION,
+        SemanticIndex,
+    )
+
+    index = SemanticIndex(snapshot, cache_dir or DEFAULT_CACHE, offline=offline)
+    setup_started = perf_counter()
+    cached_rows = len(index.vectors)
+    next(iter(index.encoder(["Warm up the local issue encoder"])))
+    setup_seconds = perf_counter() - setup_started
+
+    def semantic(candidates: list[Issue], query: Issue) -> list[int]:
+        return [
+            issue.number
+            for issue, _ in index.rank(
+                f"{query.title}\n{query.body}",
+                before=query.created_at,
+                exclude_issue=query.number,
+                limit=len(candidates),
+            )
+        ]
+
+    def hybrid(candidates: list[Issue], query: Issue) -> list[int]:
+        return reciprocal_rank_fusion(
+            _rank_bm25(candidates, query), semantic(candidates, query)
+        )
+
+    return {
+        "model_revision": MODEL_REVISION,
+        "rrf_k": RRF_K,
+        "semantic_setup_seconds": setup_seconds,
+        "cached_issue_vectors": cached_rows,
+        "latency_condition": "warm model and in-memory vectors; ranker call only",
+        "rankers": {
+            name: evaluate(index.issues, cases, rank, measure_latency=True)
+            for name, rank in (
+                ("bm25", _rank_bm25),
+                ("semantic", semantic),
+                ("hybrid", hybrid),
+            )
+        },
     }
 
 
@@ -118,7 +193,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument("--protocol", type=Path, required=True)
     parser.add_argument("--split", choices=_SPLITS, default="dev")
+    parser.add_argument("--compare", action="store_true", help="Run all three rankers.")
+    parser.add_argument(
+        "--cache-dir", type=Path, help="Semantic model and vector cache."
+    )
+    parser.add_argument("--offline", action="store_true", help="Use cached model files.")
     args = parser.parse_args(argv)
+    if not args.compare and (args.cache_dir is not None or args.offline):
+        parser.error("--cache-dir and --offline require --compare")
     try:
         protocol = json.loads(args.protocol.read_text(encoding="utf-8"))
         cases = load_cases(protocol, args.split)
@@ -129,15 +211,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError(
                     "issues.json does not match the frozen benchmark corpus"
                 )
-        report = evaluate(load_issues(issues_path), cases)
-    except (OSError, ValueError, TypeError, KeyError) as error:
+        if args.compare:
+            report = _compare(issues_path, args.cache_dir, args.offline, cases)
+        else:
+            report = {"ranker": "bm25", **evaluate(load_issues(issues_path), cases)}
+    except ModuleNotFoundError:
+        if not args.compare:
+            raise
+        parser.exit(
+            1,
+            "Comparison needs uv run --locked --with-requirements requirements-semantic.txt.\n",
+        )
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
         parser.exit(1, f"Unable to run benchmark: {error}\n")
 
     print(
         json.dumps(
             {
                 "split": args.split,
-                "ranker": "bm25",
                 "selection": selection,
                 **report,
             },
