@@ -4,7 +4,7 @@ Help maintainers find older reports that may describe the same problem as a new 
 
 ## Current status
 
-The CLI can prepare an offline issue snapshot. The first search implementation will use that snapshot to rank issues with BM25.
+The CLI can prepare an offline issue snapshot and rank issues with BM25 keyword search.
 
 ## Getting started
 
@@ -19,9 +19,12 @@ Run the importer on the synthetic fixture before trying the real corpus.
 
 ```shell
 uv run --locked duplicate-issues import-snapshot --fixture tests/fixtures/issues.json --output data/demo-snapshot
+uv run --locked duplicate-issues search --snapshot data/demo-snapshot --title "Markdown preview goes blank when switching tabs" --before 2024-01-08T11:00:00Z
 ```
 
-The output contains separate issue, judgment, and manifest files. See [the snapshot guide](docs/snapshot.md) for the GitBugs import and the fields each output contains.
+The example ranks issue `#12` first. The search returns up to five earlier reports with titles, links, and excerpts. `--before` replays a historical query, and `--exclude-issue` can remove a specific report from consideration. Omit `--before` to search as of the current time.
+
+BM25 gives more weight to terms that appear in fewer eligible reports and accounts for differences in report length. Search reads `issues.json` only, and later reports never contribute to the scores of older reports. See [the snapshot guide](docs/snapshot.md) for the GitBugs import and the output fields.
 
 Run the same checks as CI before opening a PR.
 
