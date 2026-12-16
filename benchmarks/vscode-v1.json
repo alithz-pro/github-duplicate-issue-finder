@@ -1,0 +1,27 @@
+{
+  "protocol_version": 1,
+  "benchmark": "vscode-v1",
+  "repository": "microsoft/vscode",
+  "issues_sha256": "07c0c63bf87c4c420209ff2a36cc81bec7326ee65a044c5819819788f547cab1",
+  "selection": {
+    "eligible_queries": 255,
+    "prior_audit_group_queries": 7,
+    "unsampled_queries": 200,
+    "reviewed_queries": 48,
+    "no_explicit_matching_maintainer_comment": 38,
+    "direct_cross_reference_in_snapshot": 1,
+    "dev_queries": 3,
+    "test_queries": 6
+  },
+  "queries": [
+    [139067, 137367, "test", {"137367": 1344361845}],
+    [148600, 148447, "dev", {"148447": 1115529587}],
+    [159605, 149033, "test", {"149033": 1344372627}],
+    [162362, 162275, "dev", {"162275": 1263462867}],
+    [164773, 148034, "test", {"148034": 1858247507}],
+    [180659, 180222, "test", {"180222": 1519886401}],
+    [195498, 191447, "test", {"191447": 1772948618}],
+    [201797, 200636, "dev", {"200636": 1909546193}],
+    [203218, 203114, "test", {"203114": 1906888048}]
+  ]
+}
