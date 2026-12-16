@@ -2,7 +2,7 @@
 
 The terminal replay shows the synthetic snapshot import, BM25 keyword search, and CPU semantic search on a paraphrased query. Follow the [quick start](../README.md#quick-start) to run the same commands from a fresh checkout.
 
-![Terminal replay showing the fixture import and the known original ranking first with BM25 and CPU semantic search](fixture-demo.gif)
+[Watch the terminal replay](fixture-demo.gif)
 
 ## Terminal output
 
